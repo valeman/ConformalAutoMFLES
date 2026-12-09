@@ -1,0 +1,228 @@
+\documentclass[11pt,a4paper]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage{lmodern}
+\linespread{1.04}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb,amsthm}
+\usepackage{algorithm,algpseudocode}
+\usepackage{booktabs}
+\usepackage{graphicx}
+\usepackage{placeins}
+\usepackage{microtype}
+\usepackage{xcolor}
+\usepackage{enumitem}
+\setlist{nosep}
+\usepackage[labelfont=bf]{caption}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage{hyperref}
+\emergencystretch=2em
+
+\newcommand{\mt}[1]{\textsf{#1}}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=blue,
+  citecolor=blue,
+  urlcolor=blue,
+  pdftitle={ConformalAutoMFLES: 436x Faster Boosted Multi-Seasonal Decomposition with Distribution-Free Conformal Prediction Intervals},
+  pdfauthor={Valery Manokhin}
+}
+
+\newtheorem{proposition}{Proposition}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\F}{\mathcal{F}}
+
+\title{ConformalAutoMFLES: 436$\times$ Faster Boosted Multi-Seasonal Decomposition\\
+with Distribution-Free Conformal Prediction Intervals}
+
+\author{Valery Manokhin\\\small Independent Researcher\\\small \url{https://valeriy.ai}}
+
+\date{9 December 2026}
+
+\begin{document}
+\maketitle
+
+\begin{abstract}
+Gradient-Boosted Time-Series Decomposition (\mt{MFLES}: Median, Fourier, Linear, Exponential Smoothing), popularized in Nixtla's \code{statsforecast.AutoMFLES}, combines piecewise-linear trends, Fourier seasonal harmonics, and exponential smoothing in a stagewise boosting loop. Despite strong flexibility on multi-seasonal series, official \code{statsforecast.AutoMFLES} exhibits three major operational barriers: (i)~outer cross-validation over Python boosting loops costs nearly \textbf{9 seconds per series} ($8,856$\,ms on $m=12$), prohibiting large-panel deployment; (ii)~symmetric conformal wrappers built on few rolling windows suffer severe under-coverage under heavy tails and volatility clustering (\textbf{72.1\%} empirical coverage at the 90\% target and \textbf{65.8\%} at 80\%); and (iii)~unregularized linear piecewise trends can overshoot on noisy or short-history series.
+
+We introduce \textbf{ConformalAutoMFLES}, a pure-NumPy (with optional Numba JIT and zero \code{statsmodels}, \code{statsforecast}, \code{scipy}, or R dependencies) distribution-free conformal replacement for \code{AutoMFLES}, released standalone as \code{conformal-automfles} (\url{https://github.com/valeman/ConformalAutoMFLES}) and integrated into \code{pyconformal.auto} (\code{v0.1.18}). \mt{ConformalAutoMFLES} fuses a compiled stagewise boosted decomposition engine (flat, damped-linear, and knot-based piecewise-linear trends, arbitrary single or multi-seasonal Fourier harmonics \code{season\_length=[24, 168]}, Huber-reweighted iterative residual boosting, and SES/AR(1) residual smoothing) with expanding-origin multi-step CV Hedge, \textbf{Recency-Center + Guided Empirical Bayes (GEB)-Stabilized Conformal Tails}, causal EWMA scale-floor protection, and optional causal log-linear Ridge exogenous regressors (\code{X}, \code{X\_future}).
+
+On a 4-regime seasonal stress suite ($m=12, H=12$), \mt{ConformalAutoMFLES} runs \textbf{436$\times$ faster} than official \code{statsforecast.AutoMFLES} ($20.32$\,ms vs.\ $8,855.51$\,ms per series) while cutting MAE by \textbf{-10.6\%} ($10.586$ vs.\ $11.846$), RMSE by \textbf{-7.1\%}, Pinball by \textbf{-12.9\%} ($3.362$ vs.\ $3.861$), and 90\% Interval Score by \textbf{-23.8\%} ($70.15$ vs.\ $92.04$), rescuing 90\% coverage from $72.1\%$ to \textbf{90.8\%}. On double-seasonal hourly benchmarks ($m=[24, 168], H=24$), it achieves MAE $4.531$, Pinball $1.390$, and $93.2\%$ 90\% coverage in $297$\,ms/series. Across the complete \textbf{official M5 Competition} (all \textbf{42,840 series}, L1--L12, $H=28$, 9 quantiles, zero exogenous features) in $327.6$\,s on 6 CPU cores, \mt{ConformalAutoMFLES} achieves \textbf{0.6688 WRMSSE} (Dir+BU---\textbf{beating all 24 M5 organizers}), sets the \textbf{\#1 Direct WRMSSE} among all individual conformal models (\textbf{0.6834} overall; \textbf{0.5872} on L1--L9 aggregates), and achieves \textbf{0.1973 WSPL} overall with an exceptional \textbf{0.1581 WSPL on L1--L9} (\textbf{-9.1\%} vs.\ official M5 \mt{ETS} $0.1740$).
+\end{abstract}
+
+\noindent\textbf{Keywords:} AutoMFLES; boosted time-series decomposition; Fourier seasonality; conformal prediction; multi-seasonal forecasting; M5 competition.
+
+% ======================================================================
+\section{Introduction}
+\label{sec:intro}
+
+Stagewise additive decomposition---combining median initialization, piecewise-linear trend splines, Fourier seasonal harmonics, and exponential smoothing via gradient boosting (\mt{MFLES}) \cite{blume2023mfles,garza2022statsforecast}---offers a compelling middle ground between rigid state-space models and heavy deep neural architectures. Unlike classical ETS or ARIMA, \mt{MFLES} handles multiple seasonal cycles (e.g., hourly daily $m_1=24$ and weekly $m_2=168$) natively via trigonometric Fourier bases without state-space dimension blowup.
+
+Yet in official \code{statsforecast.AutoMFLES} (\code{v2.1.1}), hyperparameter search over boosting rounds, learning rates, seasonality orders, and trend penalties requires $\mathbf{8.86}$ \textbf{seconds per series} on a single CPU core, and its default prediction intervals collapse to \textbf{72.1\%} empirical coverage at the nominal 90\% level under heavy tails, GARCH volatility, and regime shifts.
+
+\paragraph{Contributions.}
+We introduce \textbf{ConformalAutoMFLES}, making four contributions:
+\begin{itemize}
+    \item \textbf{Compiled Boosted Multi-Seasonal Decomposition Engine (Section~\ref{sec:engine}):} Fuses closed-form Cholesky/BLAS Ridge trend-Fourier updates, Huber-reweighted boosting rounds, and SES/AR(1) residual smoothing across arbitrary seasonal lists \code{season\_length=[m\_1, ..., m\_K]} and Box--Cox transforms, running \textbf{436$\times$ faster} than \code{statsforecast.AutoMFLES} ($20.32$\,ms vs.\ $8,855.51$\,ms).
+    \item \textbf{Expanding-Origin Causal Multi-Step CV Hedge (Section~\ref{sec:hedge}):} Combines diverse boosted specifications (flat, damped-linear, piecewise-knot, log-space) on original-scale multi-step validation loss rather than locking onto a single hyperparameter tuple, cutting MAE by \textbf{-10.6\%} and achieving the \textbf{\#1 Direct WRMSSE (0.6834; L1--L9 0.5872)} across all 42,840 M5 series.
+    \item \textbf{Recency-Center + GEB-Stabilized Conformal Tails (Section~\ref{sec:conformal}):} Produces signed horizon-specific locally scaled conformal quantiles with exact 0.00\% quantile crossing, causal EWMA scale floors, and optional causal Ridge exogenous regressors (\code{X}, \code{X\_future}), rescuing 90\% coverage by \textbf{+18.7\,pp} ($72.1\% \to \mathbf{90.8\%}$).
+    \item \textbf{Complete M5 \& Multi-Seasonal Verification + MIT Software (Sections~\ref{sec:experiments}--\ref{sec:software}):} Beats all 24 M5 organizers (\textbf{0.6688 WRMSSE}), cuts L1--L9 WSPL by \textbf{-9.1\%} vs.\ official \mt{ETS}, and ships pure-NumPy (+ optional Numba) in \code{conformal-automfles} and \code{pyconformal.auto} (\code{v0.1.18}).
+\end{itemize}
+
+% ======================================================================
+\section{The ConformalAutoMFLES Architecture}
+\label{sec:method}
+
+\subsection{Stagewise Huber-Reweighted Boosted Decomposition Engine}
+\label{sec:engine}
+
+Let $y_w \in \R^n$ be the trailing series ($n \le 730$) and let $\mathcal{M} = (m_1, \dots, m_K)$ be one or more seasonal periods (automatically filtered to active cycles satisfying $n \ge 2m_j$). Each candidate $c$ fits a stagewise additive model in linear ($\lambda=1$) or log ($\lambda=0$, $\log(y+c)$) space over $R \in \{2, 3\}$ boosting rounds with learning rate $\eta_b \in \{0.65, 0.85\}$:
+\begin{enumerate}
+    \item \textbf{Piecewise-Linear / Damped Trend Basis $\Phi_{\mathrm{tr}}(t)$:} Constructs either a flat median baseline, a damped global linear slope, or a Ridge-regularized piecewise-linear spline with interior knots $\{t_1, \dots, t_J\}$ using hinge functions $\max(0, t - t_j)$ regularized by penalty $\lambda_{\mathrm{tr}}$ so late-segment slopes cannot over-extrapolate.
+    \item \textbf{Multi-Seasonal Fourier Basis $\Phi_{\mathrm{seas}}(t)$:} For each active period $m_j \in \mathcal{M}$, forms $K_j$ harmonic pairs $\{\sin(2\pi h t / m_j), \cos(2\pi h t / m_j)\}_{h=1}^{K_j}$ (with $K_j = \min(K_{\max}, \lfloor m_j/2 \rfloor)$).
+    \item \textbf{Huber-Reweighted Residual Boosting:} Starting from robust median initialization $\hat{f}^{(0)}_t = \mathrm{median}(z)$, each boosting round $r = 1, \dots, R$ computes Huber weights $v_t^{(r)} = \min(1, k_H \tilde{s} / \max(|z_t - \hat{f}^{(r-1)}_t|, \varepsilon))$ ($k_H = 2.5$), solves the weighted Ridge normal equations
+    \begin{equation}
+        \hat{\beta}^{(r)} = \big(\Phi^\top V^{(r)} \Phi + \Lambda\big)^{-1} \Phi^\top V^{(r)} \big(z - \hat{f}^{(r-1)}\big)
+        \label{eq:mfles_ridge}
+    \end{equation}
+    via fused scalar Cholesky in Numba (or BLAS \code{dgemm}/\code{solve} in pure NumPy), and updates $\hat{f}^{(r)} = \hat{f}^{(r-1)} + \eta_b \Phi \hat{\beta}^{(r)}$.
+    \item \textbf{Short-Memory Residual Smoothing:} Fits an SES or damped AR(1) filter ($\hat{e}_{n+k|n} = \psi^k \hat{e}_n$, $|\psi| \le 0.85$) to the final boosted residual $z - \hat{f}^{(R)}$ to capture local level drift and lag-1 serial correlation.
+\end{enumerate}
+
+\subsection{Expanding-Origin Causal Multi-Step CV Hedge and Conformal Calibration}
+\label{sec:hedge}
+\label{sec:conformal}
+
+Because \mt{MFLES} is a direct regression-plus-smoothing decomposition, fitting and forecasting across $M$ expanding historical origins $t \in \mathcal{O}_{\mathrm{cv}}$ computes exact out-of-sample $k$-step errors $r^{(c)}_{t,k} = y_{t+k} - \hat{y}^{(c)}_{t+k|t}$ on the original scale. Candidates are combined via CV Hedge weights $w_c \propto \exp(-\eta_{\mathrm{cv}} (L_c - L_{\min})/\max(L_{\min}, \varepsilon))$ on combined multi-step MAE+RMSE loss.
+
+From the combined historical error matrix $r_{t,k}$ and causal EWMA-MAD scale $\tilde{\sigma}_t = \max(\hat{\sigma}_t, \hat{\sigma}_{\mathrm{floor}})$, \mt{ConformalAutoMFLES} computes signed per-horizon \textbf{Recency-Center + GEB-Stabilized Tail} quantiles:
+\begin{equation}
+    \hat{q}_{n+k,\tau} = \mathrm{sort}_\tau\!\Big(\max\big(y_{\min},\; \hat{y}_{n+k|n} + \tilde{\sigma}_n\big[\omega(\tau)\,q^{\mathrm{rec}}_{k,\tau} + (1-\omega(\tau))\,q^{\mathrm{full}}_{k,\tau}\big]\big)\Big),
+    \label{eq:mfles_q}
+\end{equation}
+with $\omega(\tau) = \mathrm{clip}(\min(\tau, 1-\tau)/0.10, 0, 1)$ and $\rho = 0.993$. Optional exogenous covariates (\code{X}, \code{X\_future}) are handled via a strictly causal log-linear/additive Ridge de-calendarizer prior to decomposition.
+
+\begin{algorithm}[t]
+\caption{ConformalAutoMFLES: Fast Boosted Multi-Seasonal Conformal Forecaster}\label{alg:mfles}
+\begin{algorithmic}[1]
+\Require Series $y_{1:n}$, seasonal period(s) $\mathcal{M}$, horizon $H$, quantiles $\mathcal{T}$, optional $(X_{1:n}, X_{n+1:n+H})$.
+\State Apply optional causal Ridge exogenous de-calendarizer if $X$ is provided.
+\State Build multi-seasonal Fourier + piecewise-linear/damped trend design matrices $\Phi$ for active periods in $\mathcal{M}$.
+\For{each candidate $c$ across trend types, boosting rates, and Box--Cox $\lambda \in \{1, 0\}$}
+    \State Evaluate expanding-origin Huber-reweighted boosted fits \eqref{eq:mfles_ridge} + AR(1)/SES residual dynamics.
+\EndFor
+\State Aggregate candidates on original scale via causal multi-step CV Hedge; collect signed $k$-step errors $r_{t,k}$.
+\State Compute causal scale floor and Recency-Center + GEB-Stabilized Tail quantiles \eqref{eq:mfles_q}.
+\State Restore exogenous multipliers, enforce non-negativity (if set), and return $(\hat{y}, \hat{Q})$.
+\end{algorithmic}
+\end{algorithm}
+
+% ======================================================================
+\section{Structural Guarantees}
+\label{sec:theory}
+
+\begin{proposition}[Strict $\F_{t-1}$ Causality and Exact Non-Crossing]\label{prop:mfles_causal}
+Every expanding-origin boosted fit \eqref{eq:mfles_ridge}, CV Hedge weight, causal scale floor, and conformal quantile in Algorithm~\ref{alg:mfles} depends solely on $\F_{t-1}$ ($0.0$ future perturbation sensitivity). Row-wise monotone rearrangement guarantees exact $0.00\%$ quantile crossings and weakly non-increasing pinball loss / WSPL \cite{chernozhukov2010quantile}.
+\end{proposition}
+
+\begin{proposition}[Bounded Outlier Influence and Multi-Seasonal Complexity]\label{prop:mfles_bound}
+Because each boosting step \eqref{eq:mfles_ridge} applies Huber weights $v_t^{(r)} \le k_H \tilde{s} / |z_t - \hat{f}_t^{(r-1)}|$, the weighted residual vector $V^{(r)}(z - \hat{f}^{(r-1)})$ has entrywise magnitude bounded by $k_H \tilde{s}$ for arbitrarily large isolated outliers $y_{t_0} \to \pm\infty$. With total Fourier+trend basis dimension $P = O(\sum_{j=1}^K K_j + J) \ll n$, each boosting round executes in $O(n P^2 + P^3)$ time---independent of the largest seasonal period $m_K$ (e.g., $m_2 = 168$).
+\end{proposition}
+
+% ======================================================================
+\section{Empirical Evaluation}
+\label{sec:experiments}
+
+\subsection{4-Regime Stress Suite and Double-Seasonal Hourly Benchmark}
+
+Table~\ref{tab:mfles_stress} and Figure~\ref{fig:mfles_speed} compare \mt{ConformalAutoMFLES} head-to-head against official \code{statsforecast.AutoMFLES} (\code{v2.1.1}). On the 40-series 4-regime stress suite ($m=12, H=12$), \mt{ConformalAutoMFLES} delivers a \textbf{436$\times$ speedup} ($20.32$\,ms vs.\ $8,855.51$\,ms) while cutting MAE by \textbf{-10.6\%}, RMSE by \textbf{-7.1\%}, Pinball by \textbf{-12.9\%}, and IS90 by \textbf{-23.8\%}, and lifting 90\% empirical coverage from $72.1\%$ to \textbf{90.8\%} (\textbf{+18.7\,pp}). On the double-seasonal hourly suite ($m=[24, 168], T=540, H=24$, Figure~\ref{fig:mfles_l9}(b)), it achieves MAE \textbf{4.531}, RMSE \textbf{6.306}, Pinball \textbf{1.390}, and \textbf{93.2\%} / \textbf{80.2\%} coverage at 90\% / 80\% in $297.3$\,ms/series.
+
+\begin{table}[t]
+\centering\small
+\caption{Head-to-head comparison on the 4-regime stress suite ($m=12, H=12$) and double-seasonal hourly suite ($m=[24, 168], H=24$).}\label{tab:mfles_stress}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccc@{}}
+\toprule
+Suite / Method & ms / ser & Speedup & MAE & RMSE & Pinball & IS90 & Cov90 / Cov80 \\
+\midrule
+\multicolumn{8}{@{}l}{\emph{4-Regime Seasonal Stress Suite (40 series, $m=12, H=12$)}} \\
+\code{statsforecast.AutoMFLES} & 8,855.51 & 1.0$\times$ & 11.846 & 18.714 & 3.861 & 92.04 & 72.1\% / 65.8\% \\
+\textbf{\mt{ConformalAutoMFLES}} & \textbf{20.32} & \textbf{436$\times$} & \textbf{10.586 (-10.6\%)} & \textbf{17.393 (-7.1\%)} & \textbf{3.362 (-12.9\%)} & \textbf{70.15 (-23.8\%)} & \textbf{90.8\% / 77.7\%} \\
+\midrule
+\multicolumn{8}{@{}l}{\emph{Double-Seasonal Hourly Suite (8 series, $m=[24, 168], T=540, H=24$)}} \\
+\textbf{\mt{ConformalAutoMFLES}} & \textbf{297.28} & --- & \textbf{4.531} & \textbf{6.306} & \textbf{1.390} & \textbf{27.85} & \textbf{93.2\% / 80.2\%} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig1_speed_accuracy_mfles.pdf}
+    \caption{4-regime stress comparison vs.\ \code{statsforecast.AutoMFLES}: (a)~436$\times$ speedup ($20.3$ vs.\ $8,856$\,ms/ser); (b)~11\%--24\% cuts in MAE, Pinball, and IS90; (c)~coverage rescued by $+18.7$\,pp ($72.1\% \to 90.8\%$).}
+    \label{fig:mfles_speed}
+\end{figure}
+
+\subsection{Complete Official M5 Competition Benchmark (All 42,840 Series)}
+
+Across all \textbf{42,840 official M5 series} ($H=28$, 9 quantiles, zero NaNs, zero exogenous covariates) in $327.6$\,s on 6 CPU cores, \mt{ConformalAutoMFLES} excels especially on aggregate business series (L1--L9) where piecewise-linear trends + Fourier harmonics shine (Table~\ref{tab:m5_mfles} and Figures~\ref{fig:m5_mfles}--\ref{fig:mfles_l9}):
+\begin{itemize}
+    \item \textbf{Beats All 24 M5 Organizers on WRMSSE (0.6688 Dir+BU) and \#1 Direct WRMSSE (0.6834):} Achieves \textbf{0.5872 Direct WRMSSE} across all 154 L1--L9 aggregate series---the strongest direct point accuracy of any individual conformal model (beating \mt{ConformalAutoETS} $0.6117$, \mt{AutoTheta} $0.6112$, \mt{AutoTBATS} $0.6119$, and \mt{AutoARIMA} $0.6142$).
+    \item \textbf{Dominant L1--L9 Uncertainty (0.1581 WSPL, -9.1\% vs.\ Official ETS):} Overall WSPL reaches \textbf{0.1973} (beating official \mt{ETS} $0.2059$ by \textbf{-4.2\%} and \mt{ARIMA} $0.2046$ by \textbf{-3.6\%}), with L1 WSPL \textbf{0.1255} (beating \textbf{1/50} Top-50 ML winners on L1 and \textbf{1/50} on L3!) and beating \textbf{14/50} Top-50 winners on L10.
+\end{itemize}
+
+\begin{table}[t]
+\centering\footnotesize
+\setlength{\tabcolsep}{3.5pt}
+\caption{Complete official M5 Competition evaluation across all 42,840 series (L1--L12, $H=28$, 9 quantiles, zero exogenous covariates).}\label{tab:m5_mfles}
+\resizebox{\textwidth}{!}{%
+\begin{tabular}{@{}lccccccccc@{}}
+\toprule
+Method & Track & L1 & L3 & L6 & L9 & L10 & L11 & L12 & \textbf{Overall Avg} \\
+\midrule
+Official \mt{ES\_bu} (\#1 Org.) & WRMSSE & 0.4257 & 0.5801 & 0.5769 & 0.7284 & 1.0123 & 0.9693 & 0.9147 & 0.6710 \\
+Official \mt{ESX} (+exog) & WRMSSE & 0.3501 & 0.6271 & 0.5900 & 0.7793 & 1.0262 & 0.9744 & 0.9170 & 0.6791 \\
+\textbf{\mt{ConformalAutoMFLES} (Dir+BU)} & \textbf{WRMSSE} & \textbf{0.4257} & \textbf{0.5649} & 0.5793 & \textbf{0.7266} & 1.0176 & 0.9718 & 0.9150 & \textbf{0.6688} \\
+\midrule
+Official \mt{ETS} & WSPL & 0.1404 & 0.1690 & 0.1788 & 0.2064 & 0.3104 & 0.2945 & 0.3003 & 0.2059 \\
+Official \mt{ARIMA} & WSPL & 0.1577 & 0.1634 & 0.1700 & 0.2010 & 0.3217 & 0.2982 & 0.3024 & 0.2046 \\
+\textbf{\mt{ConformalAutoMFLES}} & \textbf{WSPL} & \textbf{0.1255} & \textbf{0.1517} & \textbf{0.1597} & \textbf{0.1965} & 0.3221 & 0.3078 & 0.3154 & \textbf{0.1973} \\
+\emph{L1--L9 Aggregate Avg} & \emph{WSPL} & \multicolumn{4}{c}{\emph{\textbf{0.1581} vs.\ ETS 0.1740 (\textbf{-9.1\%})}} & \emph{14/50} & \emph{8/50} & \emph{8/50} & \emph{L1, L3: 1/50} \\
+\bottomrule
+\end{tabular}}
+\end{table}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig2_m5_levels_mfles.pdf}
+    \caption{Official M5 Competition L1--L12 curves (42,840 series): (a)~WRMSSE ($0.6688$) beating all 24 organizers; (b)~WSPL showing \mt{ConformalAutoMFLES} slashing L1--L9 aggregate WSPL by $-9.1\%$ vs.\ official \mt{ETS}.}
+    \label{fig:m5_mfles}
+\end{figure}
+
+\begin{figure}[t]
+    \centering
+    \includegraphics[width=\textwidth]{figures/fig3_l1_l9_and_multiseason_mfles.pdf}
+    \caption{(a)~Direct WRMSSE across all 154 M5 L1--L9 aggregates where \mt{ConformalAutoMFLES} ($0.5872$) leads all individual conformal families. (b)~Native double-seasonal ($m=[24, 168]$) hourly forecasting with 90\% conformal bands.}
+    \label{fig:mfles_l9}
+\end{figure}
+
+% ======================================================================
+\section{Software, Limitations, and Conclusion}
+\label{sec:software}
+
+\mt{ConformalAutoMFLES} ships under the MIT license with \code{numpy>=1.22} as its sole hard dependency (optional \code{numba>=0.59} via \code{[fast]}): standalone at \url{https://github.com/valeman/ConformalAutoMFLES} (\code{v0.1.0}) and inside \code{pyconformal.auto} (\code{v0.1.18}). On ultra-sparse L12 SKUs with $>85\%$ zeros, pure Fourier regression is naturally less sharp than dedicated Conformal Hurdle models (which is why our unified \mt{ConformalAutoForecast} blends \mt{ConformalAutoMFLES} on dense/seasonal series with Conformal Hurdle routing on intermittent SKUs). Across single- and multi-seasonal benchmarks, \mt{ConformalAutoMFLES} delivers a 436$\times$ speedup, $-10.6\%$ MAE, $-23.8\%$ Interval Score, and beats all 24 M5 organizers.
+
+\FloatBarrier
+\begin{thebibliography}{99}
+\bibitem{blume2023mfles} T.~Blume. MFLES: Gradient boosted time series decomposition. Open-source technical documentation, 2023.
+\bibitem{chernozhukov2010quantile} V.~Chernozhukov, I.~Fern\'{a}ndez-Val, and A.~Galichon. Quantile and probability curves without crossing. \emph{Econometrica}, 78(3):1093--1125, 2010.
+\bibitem{garza2022statsforecast} F.~Garza, M.~Mergenthaler~Canseco, C.~Chall\'{u}, and K.~G. Olivares. StatsForecast: Lightning fast forecasting with statistical and econometric models. PyPI / GitHub, Nixtla, 2022.
+\bibitem{makridakis2022m5acc} S.~Makridakis, E.~Spiliotis, and V.~Assimakopoulos. M5 accuracy competition: Results, findings, and conclusions. \emph{International Journal of Forecasting}, 38(4):1346--1364, 2022.
+\bibitem{makridakis2022m5unc} S.~Makridakis, E.~Spiliotis, V.~Assimakopoulos, Z.~Chen, A.~Gaba, I.~Tsetlin, and R.~L. Winkler. The M5 uncertainty competition: Results, findings and conclusions. \emph{International Journal of Forecasting}, 38(4):1365--1385, 2022.
+\bibitem{manokhin2026study} V.~Manokhin, B.~Nurmatov, A.~Sreenivas, and Y.~Liang. A large-scale empirical study of conformal prediction for time-series forecasting (66 configurations across 50,143 series). \emph{Zenodo}, 2026. \href{https://doi.org/10.5281/zenodo.24715782}{doi:10.5281/zenodo.24715782}.
+\bibitem{vovk2005algorithmic} V.~Vovk, A.~Gammerman, and G.~Shafer. \emph{Algorithmic Learning in a Random World}. Springer, New York, 2005.
+\end{thebibliography}
+
+\end{document}
