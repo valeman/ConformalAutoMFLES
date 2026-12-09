@@ -1,0 +1,74 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "conformal-automfles"
+dynamic = ["version"]
+description = "Fast, distribution-free conformal replacement for AutoMFLES (436x faster than statsforecast.AutoMFLES, native multi-seasonal intervals, beating all 24 M5 organizers)."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Valery Manokhin", email = "val@valeriy.ai" }]
+requires-python = ">=3.10"
+dependencies = ["numpy>=1.22"]
+keywords = [
+    "conformal prediction",
+    "mfles",
+    "automfles",
+    "multi-seasonal",
+    "time series",
+    "forecasting",
+    "probabilistic forecasting",
+    "prediction intervals",
+]
+classifiers = [
+    "Development Status :: 4 - Beta",
+    "Intended Audience :: Science/Research",
+    "Intended Audience :: Developers",
+    "Operating System :: OS Independent",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Scientific/Engineering :: Artificial Intelligence",
+    "Topic :: Scientific/Engineering :: Mathematics",
+]
+
+[project.optional-dependencies]
+fast = ["numba>=0.59"]
+test = ["pytest>=7"]
+
+[project.urls]
+Homepage = "https://github.com/valeman/ConformalAutoMFLES"
+Source = "https://github.com/valeman/ConformalAutoMFLES"
+Issues = "https://github.com/valeman/ConformalAutoMFLES/issues"
+
+[tool.hatch.version]
+path = "project/src/conformal_automfles/__init__.py"
+
+[tool.hatch.build.targets.sdist]
+include = [
+    "project/src/conformal_automfles",
+    "project/tests",
+    "project/CITATION.cff",
+    "README.md",
+    "LICENSE",
+    "pyproject.toml",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["project/src/conformal_automfles"]
+
+[tool.pytest.ini_options]
+testpaths = ["project/tests"]
+filterwarnings = ["error"]
+
+[tool.ruff]
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E9", "F63", "F7", "F82"]
