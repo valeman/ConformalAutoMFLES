@@ -840,7 +840,7 @@ def _run_autoarima_quantiles(y_raw: np.ndarray, H: int, m: int, qs: np.ndarray, 
     zero_frac = float(np.mean(y <= 0.0))
     use_scale = zero_frac < 0.15
 
-    # Wave 1A Reflexio/GEPA win: on intermittent non-negative series, route to Conformal Hurdle
+    # On intermittent non-negative series, route to Conformal Hurdle
     # (SBA + TSB + IMAPA) to avoid differenced ARIMA unit-root drift on sparse zero-inflated SKUs.
     if pos and zero_frac >= 0.15:
         p1, q1 = _fit_intermittent_family(y, H, m, qs, "croston_sba", True, max_len)
