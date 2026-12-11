@@ -21,9 +21,9 @@ Built as a pure-NumPy (+ optional Numba JIT) drop-in replacement for `statsforec
 ## Installation
 
 ```bash
-pip install conformal-automfles
+pip install ConformalAutoMFLES
 # Optional Numba JIT acceleration (10x-100x faster):
-pip install "conformal-automfles[fast]"
+pip install "ConformalAutoMFLES[fast]"
 ```
 
 ## Quick Start

@@ -3,7 +3,7 @@ requires = ["hatchling>=1.27"]
 build-backend = "hatchling.build"
 
 [project]
-name = "conformal-automfles"
+name = "ConformalAutoMFLES"
 dynamic = ["version"]
 description = "Fast, distribution-free conformal replacement for AutoMFLES (436x faster than statsforecast.AutoMFLES, native multi-seasonal intervals, beating all 24 M5 organizers)."
 readme = "README.md"
