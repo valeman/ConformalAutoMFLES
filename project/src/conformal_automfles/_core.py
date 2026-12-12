@@ -34,9 +34,9 @@ from typing import Any, Sequence
 
 import numpy as np
 
-from conformal_automfles._base import ForecastResult
-from conformal_automfles._intermittent import _fit_intermittent_family, _weighted_quantiles_nb
-from conformal_automfles._base import UnivariateResult, _levels, _series, _Univariate
+from ._base import ForecastResult
+from ._intermittent import _fit_intermittent_family, _weighted_quantiles_nb
+from ._base import UnivariateResult, _levels, _series, _Univariate
 
 __all__ = [
     "ConformalAutoARIMA",
@@ -114,8 +114,10 @@ if _HAS_NUMBA:
                 b[j] += xij * yi
                 for k in range(j, p):
                     A[j, k] += xij * X[i, k]
-        for j in range(p):
+        for j in range(1, p):
             A[j, j] += lam
+        A[0, 0] += 1e-10
+        for j in range(p):
             for k in range(j + 1, p):
                 A[k, j] = A[j, k]
         w = np.zeros(p, dtype=np.float64)
@@ -164,7 +166,9 @@ else:
     def _solve_ridge_nb(X, y, lam):
         p = X.shape[1]
         A = X.T @ X
-        A[np.diag_indices(p)] += lam
+        if p > 1:
+            A[np.diag_indices(p)[0][1:], np.diag_indices(p)[1][1:]] += lam
+        A[0, 0] += 1e-10
         rhs = X.T @ y
         try:
             return np.linalg.solve(A, rhs)
@@ -602,9 +606,8 @@ def _airline_css_ms_nb(y, m, d, D, phi1, th1, Th1, drift_flag, huber_k, H, use_s
     th_prod = th1 * Th1
 
     for t in range(n):
-        run_mad = (run_ad / t) if t > 0 else sc_e
         nz_mean = (nz_sum / nz_cnt) if nz_cnt > 0 else 1.0
-        sc_floor = max(0.25 * run_mad, 1e-3 * nz_mean, 1e-4)
+        sc_floor = max(1e-8 * nz_mean, 1e-10)
         sc_huber = sc_e if sc_e > sc_floor else sc_floor
         sc_cur = sc_huber if use_scale else 1.0
 
@@ -663,9 +666,8 @@ def _airline_css_ms_nb(y, m, d, D, phi1, th1, Th1, drift_flag, huber_k, H, use_s
             nz_sum += abs(y[t])
             nz_cnt += 1
 
-    run_mad = (run_ad / n) if n > 0 else sc_e
     nz_mean = (nz_sum / nz_cnt) if nz_cnt > 0 else 1.0
-    sc_floor = max(0.25 * run_mad, 1e-3 * nz_mean, 1e-4)
+    sc_floor = max(1e-8 * nz_mean, 1e-10)
     sc_last = (sc_e if sc_e > sc_floor else sc_floor) if use_scale else 1.0
 
     f_out = np.empty(H, dtype=np.float64)
@@ -856,8 +858,8 @@ def _sarima_hr_ms_nb(y, m, d, D, p, q, P, Q, include_const, ridge_lam, huber_k, 
     z_var = 0.0
     for t in range(st2, n):
         z_var += z[t] * z[t]
-    z_var = max(z_var / max(n_rows2, 1), 1e-6)
-    lam_eff = ridge_lam * z_var * 0.4
+    z_var = max(z_var / max(n_rows2, 1), 1e-10)
+    lam_eff = max(ridge_lam * z_var * 0.4, 1e-3 * z_var, 1e-8)
 
     X2 = np.empty((n_rows2, n_feat), dtype=np.float64)
     y2 = np.empty(n_rows2, dtype=np.float64)
@@ -891,12 +893,12 @@ def _sarima_hr_ms_nb(y, m, d, D, p, q, P, Q, include_const, ridge_lam, huber_k, 
         for j in range(ne_l):
             ma_w[j] = w[off_c + nz_l + j]
             ma_l1 += abs(ma_w[j])
-        if ar_l1 > 1.75:
-            sc = 1.75 / ar_l1
+        if ar_l1 > 0.96:
+            sc = 0.96 / ar_l1
             for j in range(nz_l):
                 ar_w[j] *= sc
-        if ma_l1 > 1.15:
-            sc = 1.15 / ma_l1
+        if ma_l1 > 0.90:
+            sc = 0.90 / ma_l1
             for j in range(ne_l):
                 ma_w[j] *= sc
         if ipass + 1 < n_passes:
@@ -939,9 +941,8 @@ def _sarima_hr_ms_nb(y, m, d, D, p, q, P, Q, include_const, ridge_lam, huber_k, 
     y_fut = np.empty(H, dtype=np.float64)
 
     for t in range(n):
-        run_mad = (run_ad / t) if t > 0 else sc_e
         nz_mean = (nz_sum / nz_cnt) if nz_cnt > 0 else 1.0
-        sc_floor = max(0.25 * run_mad, 1e-3 * nz_mean, 1e-4)
+        sc_floor = max(1e-8 * nz_mean, 1e-10)
         sc_huber = sc_e if sc_e > sc_floor else sc_floor
         sc_cur = sc_huber if use_scale else 1.0
 
@@ -1003,9 +1004,8 @@ def _sarima_hr_ms_nb(y, m, d, D, p, q, P, Q, include_const, ridge_lam, huber_k, 
             nz_sum += abs(y[t])
             nz_cnt += 1
 
-    run_mad = (run_ad / n) if n > 0 else sc_e
     nz_mean = (nz_sum / nz_cnt) if nz_cnt > 0 else 1.0
-    sc_floor = max(0.25 * run_mad, 1e-3 * nz_mean, 1e-4)
+    sc_floor = max(1e-8 * nz_mean, 1e-10)
     sc_last = (sc_e if sc_e > sc_floor else sc_floor) if use_scale else 1.0
 
     f_out = np.empty(H, dtype=np.float64)
@@ -1187,9 +1187,8 @@ def _theta_ms_core_nb(y, m, sea_mode, theta, dynamic, alpha, phi, huber_k, H, us
         idx = t % m if m > 1 else 0
         s_t = s_buf[idx]
 
-        run_mad = (run_ad / t) if t > 0 else sc_e
         nz_mean = (nz_sum / nz_cnt) if nz_cnt > 0 else 1.0
-        sc_floor = max(0.25 * run_mad, 1e-3 * nz_mean, 1e-4)
+        sc_floor = max(1e-8 * nz_mean, 1e-10)
         sc_huber = sc_e if sc_e > sc_floor else sc_floor
         sc_cur = sc_huber if use_scale else 1.0
 
@@ -1268,9 +1267,8 @@ def _theta_ms_core_nb(y, m, sea_mode, theta, dynamic, alpha, phi, huber_k, H, us
                 if np.isfinite(B_new):
                     B_t = B_new
 
-    run_mad = (run_ad / n) if n > 0 else sc_e
     nz_mean = (nz_sum / nz_cnt) if nz_cnt > 0 else 1.0
-    sc_floor = max(0.25 * run_mad, 1e-3 * nz_mean, 1e-4)
+    sc_floor = max(1e-8 * nz_mean, 1e-10)
     sc_last = (sc_e if sc_e > sc_floor else sc_floor) if use_scale else 1.0
 
     base_lag = (1.0 - pow_a) / max(alpha, 1e-4)
@@ -1594,7 +1592,7 @@ def _mfles_backtest_ms_nb(y, periods, K_arr, trend_mode, ridge_lam, ses_alpha, H
             for j in range(st_r, t0):
                 rad += abs(y_sub[j] - y_sub[j - 1])
             loc_mad = rad / max(t0 - st_r, 1)
-            sc_cur = max(loc_mad, 0.35 * rmad, 0.02 * nzm, 1e-3)
+            sc_cur = max(loc_mad, 0.05 * rmad, 1e-8 * nzm, 1e-10)
         else:
             sc_cur = 1.0
         fk = _mfles_fit_predict_nb(y_sub, periods, K_arr, trend_mode, ridge_lam, ses_alpha, H)
@@ -1622,7 +1620,7 @@ def _mfles_backtest_ms_nb(y, periods, K_arr, trend_mode, ridge_lam, ses_alpha, H
         for j in range(st_r, n):
             rad += abs(y[j] - y[j - 1])
         loc_mad = rad / max(n - st_r, 1)
-        sc_last = max(loc_mad, 0.35 * rmad, 0.02 * nzm, 1e-3)
+        sc_last = max(loc_mad, 0.05 * rmad, 1e-8 * nzm, 1e-10)
     else:
         sc_last = 1.0
 
@@ -1850,9 +1848,8 @@ def _tbats_ms_core_nb(y, periods, K_arr, alpha, beta, phi, gamma_s, ar_phi, hube
     g_eff = gamma_s / max(float(n_harm), 1.0)
 
     for t in range(n):
-        run_mad = (run_ad / t) if t > 0 else sc_e
         nz_mean = (nz_sum / nz_cnt) if nz_cnt > 0 else 1.0
-        sc_floor = max(0.25 * run_mad, 1e-3 * nz_mean, 1e-4)
+        sc_floor = max(1e-8 * nz_mean, 1e-10)
         sc_huber = sc_e if sc_e > sc_floor else sc_floor
         sc_cur = sc_huber if use_scale else 1.0
 
@@ -1908,9 +1905,8 @@ def _tbats_ms_core_nb(y, periods, K_arr, alpha, beta, phi, gamma_s, ar_phi, hube
             s_st[j] = sj * cw + sj_s * sw
             s_star[j] = -sj * sw + sj_s * cw
 
-    run_mad = (run_ad / n) if n > 0 else sc_e
     nz_mean = (nz_sum / nz_cnt) if nz_cnt > 0 else 1.0
-    sc_floor = max(0.25 * run_mad, 1e-3 * nz_mean, 1e-4)
+    sc_floor = max(1e-8 * nz_mean, 1e-10)
     sc_last = (sc_e if sc_e > sc_floor else sc_floor) if use_scale else 1.0
 
     ar_pow = ar_phi
@@ -2079,9 +2075,8 @@ def _fast_ets_ms_core_nb(y, m, tr_mode, sea_mode, alpha, beta, phi, gamma, H, us
     rec_i = 0
 
     for t in range(n):
-        run_mad = (run_ad / t) if t > 0 else sc_e
         nz_mean = (nz_sum / nz_cnt) if nz_cnt > 0 else 1.0
-        sc_floor = max(0.25 * run_mad, 1e-3 * nz_mean, 1e-4)
+        sc_floor = max(1e-8 * nz_mean, 1e-10)
         sc_cur = (sc_e if sc_e > sc_floor else sc_floor) if use_scale else 1.0
 
         if H > 0 and t >= t_warm and t < n - H and rec_i < n_rec_max:
@@ -2119,9 +2114,8 @@ def _fast_ets_ms_core_nb(y, m, tr_mode, sea_mode, alpha, beta, phi, gamma, H, us
         if has_sea:
             s_buf[t % m] = s_t + gamma * e_st
 
-    run_mad = (run_ad / n) if n > 0 else sc_e
     nz_mean = (nz_sum / nz_cnt) if nz_cnt > 0 else 1.0
-    sc_floor = max(0.25 * run_mad, 1e-3 * nz_mean, 1e-4)
+    sc_floor = max(1e-8 * nz_mean, 1e-10)
     sc_last = (sc_e if sc_e > sc_floor else sc_floor) if use_scale else 1.0
 
     for k in range(H):
@@ -2502,16 +2496,53 @@ class ConformalAutoARIMA(_ConformalAutoBase):
         max_history: int = 730,
         nonnegative: bool = False,
         seasonal_period: int | None = None,
+        conformal_rule: str = "split_exact_capped",
     ):
         super().__init__(alpha=alpha, max_history=max_history, nonnegative=nonnegative)
         self.season_length = season_length
         self.seasonal_period = seasonal_period
+        self.conformal_rule = str(conformal_rule)
+        self._stream: Any = None
 
     def _effective_m(self) -> int:
         m = self.season_length if self.seasonal_period is None else self.seasonal_period
         return max(1, int(m))
 
+    def _ensure_stream(self) -> Any:
+        if self._stream is None:
+            from ._streaming_engines import build_arima_streaming_engine
+
+            self._stream = build_arima_streaming_engine(
+                np.asarray(self._history, dtype=np.float64),
+                self._effective_m(),
+                q_rule=self.conformal_rule,
+            )
+        return self._stream
+
+    def fit(self, y: np.ndarray, X: np.ndarray | None = None) -> "ConformalAutoARIMA":
+        super().fit(y, X=X)
+        self._stream = None
+        return self
+
+    def _forecast(self, prefix: np.ndarray, alphas: tuple[float, ...]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        return self._ensure_stream().forecast_batch(prefix, alphas, nonnegative=self.nonnegative)
+
+    def _learn(self, values: np.ndarray) -> None:
+        super()._learn(values)
+        if self._stream is not None:
+            self._stream.learn_batch(values)
+
+    def update(self, values: np.ndarray | float) -> "ConformalAutoARIMA":
+        self._check()
+        vals = _series(values, "values")
+        self._history.extend(vals.tolist())
+        if self._stream is not None:
+            self._stream.learn_batch(vals)
+        return self
+
     def _forecast_quantiles_impl(self, y: np.ndarray, h: int, qs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        if _is_flat_plateau(y, self._effective_m()):
+            return _flat_plateau_conformal(y, h, qs, float(np.min(y)) >= 0.0)
         return _run_autoarima_quantiles(y, h, self._effective_m(), qs, self.max_history)
 
 
@@ -2543,16 +2574,53 @@ class ConformalAutoTheta(_ConformalAutoBase):
         max_history: int = 730,
         nonnegative: bool = False,
         seasonal_period: int | None = None,
+        conformal_rule: str = "split_exact_capped",
     ):
         super().__init__(alpha=alpha, max_history=max_history, nonnegative=nonnegative)
         self.season_length = season_length
         self.seasonal_period = seasonal_period
+        self.conformal_rule = str(conformal_rule)
+        self._stream: Any = None
 
     def _effective_m(self) -> int:
         m = self.season_length if self.seasonal_period is None else self.seasonal_period
         return max(1, int(m))
 
+    def _ensure_stream(self) -> Any:
+        if self._stream is None:
+            from ._streaming_engines import build_theta_streaming_engine
+
+            self._stream = build_theta_streaming_engine(
+                np.asarray(self._history, dtype=np.float64),
+                self._effective_m(),
+                q_rule=self.conformal_rule,
+            )
+        return self._stream
+
+    def fit(self, y: np.ndarray, X: np.ndarray | None = None) -> "ConformalAutoTheta":
+        super().fit(y, X=X)
+        self._stream = None
+        return self
+
+    def _forecast(self, prefix: np.ndarray, alphas: tuple[float, ...]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        return self._ensure_stream().forecast_batch(prefix, alphas, nonnegative=self.nonnegative)
+
+    def _learn(self, values: np.ndarray) -> None:
+        super()._learn(values)
+        if self._stream is not None:
+            self._stream.learn_batch(values)
+
+    def update(self, values: np.ndarray | float) -> "ConformalAutoTheta":
+        self._check()
+        vals = _series(values, "values")
+        self._history.extend(vals.tolist())
+        if self._stream is not None:
+            self._stream.learn_batch(vals)
+        return self
+
     def _forecast_quantiles_impl(self, y: np.ndarray, h: int, qs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        if _is_flat_plateau(y, self._effective_m()):
+            return _flat_plateau_conformal(y, h, qs, float(np.min(y)) >= 0.0)
         return _run_autotheta_quantiles(y, h, self._effective_m(), qs, self.max_history)
 
 
@@ -2586,17 +2654,55 @@ class ConformalAutoMFLES(_ConformalAutoBase):
         max_history: int = 730,
         nonnegative: bool = False,
         seasonal_period: int | Sequence[int] | None = None,
+        conformal_rule: str = "split_exact_capped",
     ):
         super().__init__(alpha=alpha, max_history=max_history, nonnegative=nonnegative)
         self.season_length = season_length
         self.seasonal_period = seasonal_period
+        self.conformal_rule = str(conformal_rule)
+        self._stream: Any = None
 
     def _effective_periods(self) -> np.ndarray:
         m = self.season_length if self.seasonal_period is None else self.seasonal_period
         return _normalize_periods(m)
 
+    def _ensure_stream(self) -> Any:
+        if self._stream is None:
+            from ._streaming_engines import build_mfles_streaming_engine
+
+            self._stream = build_mfles_streaming_engine(
+                np.asarray(self._history, dtype=np.float64),
+                self._effective_periods(),
+                q_rule=self.conformal_rule,
+            )
+        return self._stream
+
+    def fit(self, y: np.ndarray, X: np.ndarray | None = None) -> "ConformalAutoMFLES":
+        super().fit(y, X=X)
+        self._stream = None
+        return self
+
+    def _forecast(self, prefix: np.ndarray, alphas: tuple[float, ...]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        return self._ensure_stream().forecast_batch(prefix, alphas, nonnegative=self.nonnegative)
+
+    def _learn(self, values: np.ndarray) -> None:
+        super()._learn(values)
+        if self._stream is not None:
+            self._stream.learn_batch(values)
+
+    def update(self, values: np.ndarray | float) -> "ConformalAutoMFLES":
+        self._check()
+        vals = _series(values, "values")
+        self._history.extend(vals.tolist())
+        if self._stream is not None:
+            self._stream.learn_batch(vals)
+        return self
+
     def _forecast_quantiles_impl(self, y: np.ndarray, h: int, qs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        return _run_automfles_quantiles(y, h, self._effective_periods(), qs, self.max_history)
+        per = self._effective_periods()
+        if _is_flat_plateau(y, int(per[0]) if len(per) else 1):
+            return _flat_plateau_conformal(y, h, qs, float(np.min(y)) >= 0.0)
+        return _run_automfles_quantiles(y, h, per, qs, self.max_history)
 
 
 class ConformalAutoTBATS(_ConformalAutoBase):
@@ -2628,17 +2734,55 @@ class ConformalAutoTBATS(_ConformalAutoBase):
         max_history: int = 730,
         nonnegative: bool = False,
         seasonal_period: int | Sequence[int] | None = None,
+        conformal_rule: str = "split_exact_capped",
     ):
         super().__init__(alpha=alpha, max_history=max_history, nonnegative=nonnegative)
         self.season_length = season_length
         self.seasonal_period = seasonal_period
+        self.conformal_rule = str(conformal_rule)
+        self._stream: Any = None
 
     def _effective_periods(self) -> np.ndarray:
         m = self.season_length if self.seasonal_period is None else self.seasonal_period
         return _normalize_periods(m)
 
+    def _ensure_stream(self) -> Any:
+        if self._stream is None:
+            from ._streaming_engines import build_tbats_streaming_engine
+
+            self._stream = build_tbats_streaming_engine(
+                np.asarray(self._history, dtype=np.float64),
+                self._effective_periods(),
+                q_rule=self.conformal_rule,
+            )
+        return self._stream
+
+    def fit(self, y: np.ndarray, X: np.ndarray | None = None) -> "ConformalAutoTBATS":
+        super().fit(y, X=X)
+        self._stream = None
+        return self
+
+    def _forecast(self, prefix: np.ndarray, alphas: tuple[float, ...]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        return self._ensure_stream().forecast_batch(prefix, alphas, nonnegative=self.nonnegative)
+
+    def _learn(self, values: np.ndarray) -> None:
+        super()._learn(values)
+        if self._stream is not None:
+            self._stream.learn_batch(values)
+
+    def update(self, values: np.ndarray | float) -> "ConformalAutoTBATS":
+        self._check()
+        vals = _series(values, "values")
+        self._history.extend(vals.tolist())
+        if self._stream is not None:
+            self._stream.learn_batch(vals)
+        return self
+
     def _forecast_quantiles_impl(self, y: np.ndarray, h: int, qs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-        return _run_autotbats_quantiles(y, h, self._effective_periods(), qs, self.max_history)
+        per = self._effective_periods()
+        if _is_flat_plateau(y, int(per[0]) if len(per) else 1):
+            return _flat_plateau_conformal(y, h, qs, float(np.min(y)) >= 0.0)
+        return _run_autotbats_quantiles(y, h, per, qs, self.max_history)
 
 
 class ConformalAutoForecast(_ConformalAutoBase):
@@ -2664,10 +2808,46 @@ class ConformalAutoForecast(_ConformalAutoBase):
         max_history: int = 730,
         nonnegative: bool = False,
         seasonal_period: int | Sequence[int] | None = None,
+        conformal_rule: str = "split_exact_capped",
     ):
         super().__init__(alpha=alpha, max_history=max_history, nonnegative=nonnegative)
         self.season_length = season_length
         self.seasonal_period = seasonal_period
+        self.conformal_rule = str(conformal_rule)
+        self._stream: Any = None
+
+    def _ensure_stream(self) -> Any:
+        if self._stream is None:
+            from ._streaming_engines import build_autoforecast_streaming_engine
+
+            m = self.season_length if self.seasonal_period is None else self.seasonal_period
+            self._stream = build_autoforecast_streaming_engine(
+                np.asarray(self._history, dtype=np.float64),
+                _normalize_periods(m),
+                q_rule=self.conformal_rule,
+            )
+        return self._stream
+
+    def fit(self, y: np.ndarray, X: np.ndarray | None = None) -> "ConformalAutoForecast":
+        super().fit(y, X=X)
+        self._stream = None
+        return self
+
+    def _forecast(self, prefix: np.ndarray, alphas: tuple[float, ...]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        return self._ensure_stream().forecast_batch(prefix, alphas, nonnegative=self.nonnegative)
+
+    def _learn(self, values: np.ndarray) -> None:
+        super()._learn(values)
+        if self._stream is not None:
+            self._stream.learn_batch(values)
+
+    def update(self, values: np.ndarray | float) -> "ConformalAutoForecast":
+        self._check()
+        vals = _series(values, "values")
+        self._history.extend(vals.tolist())
+        if self._stream is not None:
+            self._stream.learn_batch(vals)
+        return self
 
     def _forecast_quantiles_impl(self, y: np.ndarray, h: int, qs: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         m = self.season_length if self.seasonal_period is None else self.seasonal_period

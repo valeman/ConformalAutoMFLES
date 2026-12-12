@@ -25,8 +25,8 @@ from typing import Any, Sequence
 
 import numpy as np
 
-from conformal_automfles._base import ForecastResult
-from conformal_automfles._base import UnivariateResult, _levels, _series, _Univariate
+from ._base import ForecastResult
+from ._base import UnivariateResult, _levels, _series, _Univariate
 
 __all__ = [
     "ConformalCrostonClassic",
